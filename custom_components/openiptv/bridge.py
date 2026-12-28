@@ -1,5 +1,8 @@
 """Authenticated LAN receiver for OpenIPTV protocol v1."""
 import asyncio
+import base64
+import binascii
+import hashlib
 import hmac
 import json
 import math
@@ -18,15 +21,15 @@ def parse_state(message):
     if not isinstance(message.get("phase"), str) or message["phase"] not in PHASES or type(message.get("visible")) is not bool:
         return None
     state = {"phase": message["phase"], "visible": message["visible"]}
-    for key in ("title", "group", "series"):
+    for key in ("title", "group", "series", "episode_title", "programme", "media_key"):
         value = message.get(key)
         state[key] = value[:512] if isinstance(value, str) else None
     kind = message.get("kind")
     state["kind"] = kind if isinstance(kind, str) and kind in KINDS else None
-    for key in ("season", "episode", "position", "duration"):
+    for key in ("season", "episode", "position", "duration", "programme_start", "programme_end"):
         value = message.get(key)
-        state[key] = value if type(value) in (int, float) and 0 <= value <= 1e9 and math.isfinite(value) else None
-    for key in ("paused", "seekable"):
+        state[key] = value if type(value) in (int, float) and 0 <= value <= 1e12 and math.isfinite(value) else None
+    for key in ("paused", "seekable", "catalogue", "can_navigate"):
         state[key] = message.get(key) is True
     return state
 
@@ -42,6 +45,8 @@ class Bridge:
         self._pending = {}
         self._listeners = set()
         self.state = {}
+        self.image = None
+        self.image_hash = None
         self.updated_at = None
         self.available = False
 
@@ -55,11 +60,13 @@ class Bridge:
 
     def _clear(self):
         self.state = {}
+        self.image = None
+        self.image_hash = None
         self.available = False
         self.updated_at = None
         for future in self._pending.values():
             if not future.done():
-                future.set_result(False)
+                future.set_result((False, None))
         self._pending.clear()
         self._notify()
 
@@ -86,7 +93,7 @@ class Bridge:
     async def _handler(self, request):
         if request.remote != self.tv_ip:
             raise web.HTTPForbidden()
-        ws = web.WebSocketResponse(max_msg_size=8192, heartbeat=10)
+        ws = web.WebSocketResponse(max_msg_size=65536, heartbeat=10)
         await ws.prepare(request)
         try:
             hello = await ws.receive_json(timeout=5)
@@ -122,15 +129,31 @@ class Bridge:
                     state = parse_state(data)
                     if state is not None:
                         last_state = loop.time()
+                        if state.get("media_key") != self.state.get("media_key") or not state["visible"]:
+                            self.image = None
+                            self.image_hash = None
                         self.state = state
                         self.available = state["visible"]
                         self.updated_at = dt_util.utcnow()
                         self._notify()
+                elif data.get("type") == "artwork":
+                    encoded = data.get("data")
+                    if (self.available and self.state.get("media_key") is not None
+                            and data.get("media_key") == self.state["media_key"]
+                            and isinstance(encoded, str) and len(encoded) <= 60000):
+                        try:
+                            image = base64.b64decode(encoded, validate=True)
+                        except (ValueError, binascii.Error):
+                            continue
+                        if image.startswith(b"\xff\xd8") and image.endswith(b"\xff\xd9"):
+                            self.image = image
+                            self.image_hash = hashlib.sha256(image).hexdigest()[:16]
+                            self._notify()
                 elif data.get("type") == "result":
                     identifier = data.get("id")
                     future = self._pending.get(identifier) if isinstance(identifier, str) else None
                     if future is not None and not future.done():
-                        future.set_result(data.get("ok") is True)
+                        future.set_result((data.get("ok") is True, data.get("data")))
         except (asyncio.TimeoutError, ValueError, TypeError, ConnectionError):
             pass
         finally:
@@ -149,8 +172,11 @@ class Bridge:
         self._pending[identifier] = future
         try:
             await ws.send_json({"type": "command", "id": identifier, "command": command, **fields})
-            if not await asyncio.wait_for(future, timeout=5):
-                raise HomeAssistantError("OpenIPTV did not accept the command")
+            timeout = 40 if command in ("browse", "search", "open") else 5
+            ok, data = await asyncio.wait_for(future, timeout=timeout)
+            if not ok:
+                raise HomeAssistantError("OpenIPTV did not accept the command (content unavailable or player busy)")
+            return data
         except (asyncio.TimeoutError, ConnectionError) as err:
             raise HomeAssistantError("OpenIPTV did not respond") from err
         finally:

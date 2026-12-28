@@ -1,11 +1,15 @@
 """Native Home Assistant media player backed by the reverse bridge."""
 from homeassistant.components.media_player import (
+    BrowseMedia,
     MediaPlayerEntity,
+    MediaClass,
     MediaPlayerEntityFeature,
     MediaPlayerState,
     MediaType,
 )
 from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.components.media_player.browse_media import SearchMedia
+from homeassistant.exceptions import HomeAssistantError
 
 from .const import DOMAIN
 
@@ -49,16 +53,25 @@ class OpenIPTVPlayer(MediaPlayerEntity):
     @property
     def supported_features(self):
         state = self.bridge.state
-        if not self.available or not state.get("kind"):
-            return MediaPlayerEntityFeature(0)
-        features = MediaPlayerEntityFeature.PLAY | MediaPlayerEntityFeature.PAUSE | MediaPlayerEntityFeature.STOP
-        if state.get("seekable"):
-            features |= MediaPlayerEntityFeature.SEEK
+        features = MediaPlayerEntityFeature(0)
+        if not self.available:
+            return features
+        if state.get("catalogue"):
+            features |= MediaPlayerEntityFeature.BROWSE_MEDIA | MediaPlayerEntityFeature.SEARCH_MEDIA
+            if state.get("can_navigate"):
+                features |= MediaPlayerEntityFeature.PLAY_MEDIA
+        if state.get("kind"):
+            features |= MediaPlayerEntityFeature.PLAY | MediaPlayerEntityFeature.PAUSE | MediaPlayerEntityFeature.STOP
+            if state.get("seekable"):
+                features |= MediaPlayerEntityFeature.SEEK
+            if state.get("can_navigate") and state.get("catalogue"):
+                features |= MediaPlayerEntityFeature.NEXT_TRACK | MediaPlayerEntityFeature.PREVIOUS_TRACK
         return features
 
     @property
     def media_title(self):
-        return self.bridge.state.get("title")
+        state = self.bridge.state
+        return state.get("episode_title") or state.get("programme") or state.get("title")
 
     @property
     def media_series_title(self):
@@ -75,7 +88,7 @@ class OpenIPTVPlayer(MediaPlayerEntity):
     @property
     def media_channel(self):
         if self.bridge.state.get("kind") == "live":
-            return self.media_title
+            return self.bridge.state.get("title")
         return None
 
     @property
@@ -85,11 +98,13 @@ class OpenIPTVPlayer(MediaPlayerEntity):
 
     @property
     def media_duration(self):
-        return self.bridge.state.get("duration")
+        value = self.bridge.state.get("duration")
+        return round(value) if value is not None else None
 
     @property
     def media_position(self):
-        return self.bridge.state.get("position")
+        value = self.bridge.state.get("position")
+        return round(value) if value is not None else None
 
     @property
     def media_position_updated_at(self):
@@ -106,3 +121,75 @@ class OpenIPTVPlayer(MediaPlayerEntity):
 
     async def async_media_seek(self, position):
         await self.bridge.command("seek", seconds=position)
+
+    @property
+    def media_image_hash(self):
+        return self.bridge.image_hash
+
+    async def async_get_media_image(self):
+        if self.bridge.image is not None:
+            return self.bridge.image, "image/jpeg"
+        return None, None
+
+    @property
+    def app_name(self):
+        return "OpenIPTV"
+
+    @property
+    def extra_state_attributes(self):
+        state = self.bridge.state
+        return {key: state[key] for key in (
+            "group", "programme", "programme_start", "programme_end", "title"
+        ) if state.get(key) is not None}
+
+    async def async_media_next_track(self):
+        await self.bridge.command("next")
+
+    async def async_media_previous_track(self):
+        await self.bridge.command("previous")
+
+    @staticmethod
+    def _catalogue_rows(data):
+        if not isinstance(data, list):
+            raise HomeAssistantError("Invalid OpenIPTV catalogue response")
+        types = {
+            "folder": (MediaClass.DIRECTORY, "directory", False, True),
+            "channel": (MediaClass.CHANNEL, MediaType.CHANNEL, True, False),
+            "movie": (MediaClass.MOVIE, MediaType.MOVIE, True, False),
+            "series": (MediaClass.TV_SHOW, MediaType.TVSHOW, False, True),
+            "episode": (MediaClass.EPISODE, MediaType.EPISODE, True, False),
+        }
+        rows = []
+        for item in data[:40]:
+            if not isinstance(item, dict):
+                continue
+            kind, identifier, title = item.get("kind"), item.get("id"), item.get("title")
+            if not isinstance(kind, str) or kind not in types or not isinstance(identifier, str) or not identifier.isascii() or not identifier.isdigit() or len(identifier) > 20 or not isinstance(title, str):
+                continue
+            media_class, media_type, can_play, can_expand = types[kind]
+            rows.append(BrowseMedia(
+                media_class=media_class, media_content_id=identifier, media_content_type=media_type,
+                title=title[:250], can_play=can_play, can_expand=can_expand,
+            ))
+        return rows
+
+    async def async_browse_media(self, media_content_type=None, media_content_id=None):
+        identifier = media_content_id or ""
+        if identifier and (not identifier.isascii() or not identifier.isdigit() or len(identifier) > 20):
+            raise HomeAssistantError("Invalid OpenIPTV catalogue identifier")
+        rows = self._catalogue_rows(await self.bridge.command("browse", item=identifier))
+        return BrowseMedia(
+            media_class=MediaClass.DIRECTORY, media_content_id=identifier,
+            media_content_type=media_content_type or "directory", title="OpenIPTV",
+            can_play=False, can_expand=True, children=rows, can_search=True,
+        )
+
+    async def async_search_media(self, query):
+        rows = self._catalogue_rows(await self.bridge.command("search", query=query.search_query[:120]))
+        return SearchMedia(result=rows)
+
+    async def async_play_media(self, media_type, media_id, **kwargs):
+        if (media_type not in (MediaType.CHANNEL, MediaType.MOVIE, MediaType.EPISODE)
+                or not isinstance(media_id, str) or not media_id.isascii() or not media_id.isdigit() or len(media_id) > 20):
+            raise HomeAssistantError("Select content from the OpenIPTV media browser")
+        await self.bridge.command("open", item=media_id)
