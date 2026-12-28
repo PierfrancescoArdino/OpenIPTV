@@ -1,6 +1,12 @@
 import type { MessageKey, MessageValues } from "./types";
 
 export default {
+  "ha.configured": "Configurato",
+  "ha.configure": "Configura",
+  "ha.hint": "Usa una rete locale fidata. Inserisci l’indirizzo WebSocket e lo stesso token casuale configurato in Home Assistant.",
+  "ha.endpoint": "Indirizzo WebSocket",
+  "ha.token": "Token del bridge (almeno 32 caratteri)",
+  "ha.disable": "Disattiva Home Assistant",
   "settings.startupPlaylist": "Playlist all’avvio",
   "settings.startupPlaylistHint":
     "Scegli cosa aprire all’avvio dell’app. Le modifiche si applicano al prossimo avvio.",

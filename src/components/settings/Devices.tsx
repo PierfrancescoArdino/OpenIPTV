@@ -13,6 +13,8 @@ import { Confirm } from "../Confirm";
 import { Icon } from "../Icon";
 import { RemoteSetup } from "../RemoteSetup";
 import { TextInput } from "../TextInput";
+import { HomeAssistantSetup } from "./HomeAssistantSetup";
+import { onTizen } from "../../services/player";
 import { PageHeader, SettingsListHeader } from "./Field";
 import { SettingsDialog } from "./SettingsDialog";
 
@@ -219,6 +221,7 @@ export function Devices({
         ))}
         {!devices.length && <p className="sheet-lead device-empty">{t("remote.noDevices")}</p>}
       </div>
+      {onTizen() && <HomeAssistantSetup navigation={navigation} onAsking={onAsking} />}
       {confirming && (
         <Confirm
           title={t("remote.revokeQuestion", {
