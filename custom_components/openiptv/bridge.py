@@ -15,7 +15,7 @@ KINDS = {"live", "movie", "episode", "catchup"}
 
 def parse_state(message):
     """Validate and retain only supported metadata."""
-    if message.get("phase") not in PHASES or type(message.get("visible")) is not bool:
+    if not isinstance(message.get("phase"), str) or message["phase"] not in PHASES or type(message.get("visible")) is not bool:
         return None
     state = {"phase": message["phase"], "visible": message["visible"]}
     for key in ("title", "group", "series"):
@@ -101,8 +101,13 @@ class Bridge:
             if old is not None:
                 await old.close()
             await ws.send_json({"type": "welcome", "protocol": 1})
+            loop = asyncio.get_running_loop()
+            last_state = loop.time()
             while self._socket is ws:
-                message = await ws.receive(timeout=12)
+                remaining = 12 - (loop.time() - last_state)
+                if remaining <= 0:
+                    break
+                message = await ws.receive(timeout=remaining)
                 if message.type != WSMsgType.TEXT:
                     if message.type in (WSMsgType.CLOSE, WSMsgType.CLOSED, WSMsgType.ERROR):
                         break
@@ -116,6 +121,7 @@ class Bridge:
                 if data.get("type") == "state":
                     state = parse_state(data)
                     if state is not None:
+                        last_state = loop.time()
                         self.state = state
                         self.available = state["visible"]
                         self.updated_at = dt_util.utcnow()
