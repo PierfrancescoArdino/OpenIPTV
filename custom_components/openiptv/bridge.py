@@ -1,0 +1,151 @@
+"""Authenticated LAN receiver for OpenIPTV protocol v1."""
+import asyncio
+import hmac
+import json
+import math
+from uuid import uuid4
+
+from aiohttp import WSMsgType, web
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.util import dt as dt_util
+
+PHASES = {"idle", "connecting", "playing", "rebuffering", "recovering", "paused", "seeking", "ended", "failed"}
+KINDS = {"live", "movie", "episode", "catchup"}
+
+
+def parse_state(message):
+    """Validate and retain only supported metadata."""
+    if message.get("phase") not in PHASES or type(message.get("visible")) is not bool:
+        return None
+    state = {"phase": message["phase"], "visible": message["visible"]}
+    for key in ("title", "group", "series"):
+        value = message.get(key)
+        state[key] = value[:512] if isinstance(value, str) else None
+    kind = message.get("kind")
+    state["kind"] = kind if isinstance(kind, str) and kind in KINDS else None
+    for key in ("season", "episode", "position", "duration"):
+        value = message.get(key)
+        state[key] = value if type(value) in (int, float) and 0 <= value <= 1e9 and math.isfinite(value) else None
+    for key in ("paused", "seekable"):
+        state[key] = message.get(key) is True
+    return state
+
+
+class Bridge:
+    def __init__(self, host, port, tv_ip, token):
+        self.host = host
+        self.port = port
+        self.tv_ip = tv_ip
+        self._token = token
+        self._runner = None
+        self._socket = None
+        self._pending = {}
+        self._listeners = set()
+        self.state = {}
+        self.updated_at = None
+        self.available = False
+
+    def subscribe(self, callback):
+        self._listeners.add(callback)
+        return lambda: self._listeners.discard(callback)
+
+    def _notify(self):
+        for callback in tuple(self._listeners):
+            callback()
+
+    def _clear(self):
+        self.state = {}
+        self.available = False
+        self.updated_at = None
+        for future in self._pending.values():
+            if not future.done():
+                future.set_result(False)
+        self._pending.clear()
+        self._notify()
+
+    async def start(self):
+        app = web.Application(client_max_size=8192)
+        app.router.add_get("/", self._handler)
+        self._runner = web.AppRunner(app, access_log=None)
+        await self._runner.setup()
+        try:
+            await web.TCPSite(self._runner, self.host, self.port).start()
+        except BaseException:
+            await self._runner.cleanup()
+            self._runner = None
+            raise
+
+    async def close(self):
+        if self._socket is not None:
+            await self._socket.close()
+        if self._runner is not None:
+            await self._runner.cleanup()
+            self._runner = None
+        self._clear()
+
+    async def _handler(self, request):
+        if request.remote != self.tv_ip:
+            raise web.HTTPForbidden()
+        ws = web.WebSocketResponse(max_msg_size=8192, heartbeat=10)
+        await ws.prepare(request)
+        try:
+            hello = await ws.receive_json(timeout=5)
+            token = hello.get("token") if isinstance(hello, dict) else None
+            if (not isinstance(token, str) or not hmac.compare_digest(token.encode(), self._token.encode())
+                    or hello.get("type") != "hello" or hello.get("protocol") != 1):
+                await ws.close(code=1008, message=b"Authentication failed")
+                return ws
+            old = self._socket
+            self._socket = ws
+            self._clear()
+            if old is not None:
+                await old.close()
+            await ws.send_json({"type": "welcome", "protocol": 1})
+            while self._socket is ws:
+                message = await ws.receive(timeout=12)
+                if message.type != WSMsgType.TEXT:
+                    if message.type in (WSMsgType.CLOSE, WSMsgType.CLOSED, WSMsgType.ERROR):
+                        break
+                    continue
+                try:
+                    data = json.loads(message.data)
+                except ValueError:
+                    continue
+                if not isinstance(data, dict):
+                    continue
+                if data.get("type") == "state":
+                    state = parse_state(data)
+                    if state is not None:
+                        self.state = state
+                        self.available = state["visible"]
+                        self.updated_at = dt_util.utcnow()
+                        self._notify()
+                elif data.get("type") == "result":
+                    identifier = data.get("id")
+                    future = self._pending.get(identifier) if isinstance(identifier, str) else None
+                    if future is not None and not future.done():
+                        future.set_result(data.get("ok") is True)
+        except (asyncio.TimeoutError, ValueError, TypeError, ConnectionError):
+            pass
+        finally:
+            if self._socket is ws:
+                self._socket = None
+                self._clear()
+            await ws.close()
+        return ws
+
+    async def command(self, command, **fields):
+        ws = self._socket
+        if not self.available or ws is None or ws.closed:
+            raise HomeAssistantError("OpenIPTV is not connected")
+        identifier = uuid4().hex
+        future = asyncio.get_running_loop().create_future()
+        self._pending[identifier] = future
+        try:
+            await ws.send_json({"type": "command", "id": identifier, "command": command, **fields})
+            if not await asyncio.wait_for(future, timeout=5):
+                raise HomeAssistantError("OpenIPTV did not accept the command")
+        except (asyncio.TimeoutError, ConnectionError) as err:
+            raise HomeAssistantError("OpenIPTV did not respond") from err
+        finally:
+            self._pending.pop(identifier, None)

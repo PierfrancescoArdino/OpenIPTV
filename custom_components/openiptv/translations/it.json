@@ -1,0 +1,23 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "OpenIPTV",
+        "description": "Usa una rete locale fidata e inserisci gli indirizzi IPv4 di Home Assistant e della TV, insieme allo stesso token casuale configurato sulla TV.",
+        "data": {
+          "host": "IP locale Home Assistant",
+          "tv_ip": "IP televisore",
+          "port": "Porta WebSocket",
+          "token": "Token del bridge"
+        }
+      }
+    },
+    "error": {
+      "invalid_address": "Inserisci due indirizzi IPv4 privati distinti.",
+      "invalid_token": "Usa un token casuale di 32–256 caratteri."
+    },
+    "abort": {
+      "already_configured": "Questo televisore è già configurato."
+    }
+  }
+}

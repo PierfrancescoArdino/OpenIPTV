@@ -1,0 +1,23 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "OpenIPTV",
+        "description": "Use a trusted local network. Enter the Home Assistant LAN IPv4 address, TV IPv4 address and the same random bridge token configured on the TV.",
+        "data": {
+          "host": "Home Assistant LAN IP",
+          "tv_ip": "TV IP",
+          "port": "WebSocket port",
+          "token": "Bridge token"
+        }
+      }
+    },
+    "error": {
+      "invalid_address": "Enter distinct private IPv4 addresses.",
+      "invalid_token": "Use a random token of 32–256 characters."
+    },
+    "abort": {
+      "already_configured": "This TV is already configured."
+    }
+  }
+}
