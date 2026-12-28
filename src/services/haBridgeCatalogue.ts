@@ -22,6 +22,7 @@ const playable = (episode: { episodeId?: string; directSourceFingerprint?: strin
 export class BridgeCatalogue {
   private scope = "";
   private serial = 0;
+  private session = `${Date.now()}${Math.floor(Math.random() * 1000).toString().padStart(3, "0")}`;
   private handles = new Map<string, RecordRef>();
 
   private owner() {
@@ -39,7 +40,12 @@ export class BridgeCatalogue {
   }
 
   private row(name: string, kind: Row["kind"], ref: RecordRef): Row {
-    const id = String(++this.serial);
+    if (this.serial >= 9999) {
+      this.handles.clear();
+      this.session = `${Date.now()}${Math.floor(Math.random() * 1000).toString().padStart(3, "0")}`;
+      this.serial = 0;
+    }
+    const id = `${this.session}${String(++this.serial).padStart(4, "0")}`;
     this.handles.set(id, ref);
     if (this.handles.size > 2000) {
       const oldest = this.handles.keys().next().value;

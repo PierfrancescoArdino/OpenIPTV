@@ -132,10 +132,12 @@ class Bridge:
                         if state.get("media_key") != self.state.get("media_key") or not state["visible"]:
                             self.image = None
                             self.image_hash = None
+                        changed = state != self.state
                         self.state = state
                         self.available = state["visible"]
-                        self.updated_at = dt_util.utcnow()
-                        self._notify()
+                        if changed:
+                            self.updated_at = dt_util.utcnow()
+                            self._notify()
                 elif data.get("type") == "artwork":
                     encoded = data.get("data")
                     if (self.available and self.state.get("media_key") is not None

@@ -3,6 +3,7 @@ import type { PlaybackController } from "./usePlaybackController";
 import { readJSON, remove, write } from "../services/store";
 import { artworkOf, loadArtwork } from "../services/artwork";
 import { useLibrary } from "../stores/library";
+import { useLineup } from "../stores/lineup";
 import { BridgeCatalogue, type BridgeSelection } from "../services/haBridgeCatalogue";
 import { KEY, sendKey } from "./useRemote";
 import { isPrivateIPv4 } from "../services/remoteTransport";
@@ -40,10 +41,10 @@ export function bridgeSnapshot(playback: PlaybackController, visible: boolean) {
     type: "state",
     visible,
     phase: visible ? phase : "idle",
-    title: visible ? target?.name ?? null : null,
+    title: visible ? target?.name.slice(0, 512) ?? null : null,
     kind: visible ? target?.kind ?? null : null,
-    group: visible ? target?.group ?? null : null,
-    series: visible ? target?.progress?.parentName ?? null : null,
+    group: visible ? target?.group.slice(0, 512) ?? null : null,
+    series: visible ? target?.progress?.parentName?.slice(0, 512) ?? null : null,
     season: visible ? target?.progress?.season ?? null : null,
     episode: visible ? target?.progress?.episode ?? null : null,
     position: visible && target ? position : null,
@@ -74,10 +75,10 @@ export function bridgeCommand(playback: PlaybackController, value: unknown): boo
 }
 
 /** Opt-in reverse connection. No listening socket or WebAssembly on the TV. */
-export function useHomeAssistantBridge(playback: PlaybackController, select: (selection: BridgeSelection) => boolean, canNavigate: boolean): void {
-  const latest = useRef({ playback, select, canNavigate });
+export function useHomeAssistantBridge(playback: PlaybackController, select: (selection: BridgeSelection) => boolean, canNavigate: boolean, contextStamp: string): void {
+  const latest = useRef({ playback, select, canNavigate, contextStamp });
   const [revision, setRevision] = useState(0);
-  useEffect(() => { latest.current = { playback, select, canNavigate }; }, [playback, select, canNavigate]);
+  useEffect(() => { latest.current = { playback, select, canNavigate, contextStamp }; }, [playback, select, canNavigate, contextStamp]);
   useEffect(() => {
     const update = () => setRevision((value) => value + 1);
     window.addEventListener(CONFIG_EVENT, update);
@@ -99,6 +100,7 @@ export function useHomeAssistantBridge(playback: PlaybackController, select: (se
     let artworkAttempt = 0;
     let pendingArtwork = false;
     let commandBusy = false;
+    let lastGuideCheck = 0;
     let commandAbort: AbortController | null = null;
 
     function send(message: object) {
@@ -121,6 +123,11 @@ export function useHomeAssistantBridge(playback: PlaybackController, select: (se
       }
       const now = Math.floor(Date.now() / 1000);
       const guide = target?.kind === "live" ? useLibrary.getState().guideFor(target.id).items : [];
+      if (target?.kind === "live" && latest.current.canNavigate && Date.now() - lastGuideCheck > 300000) {
+        lastGuideCheck = Date.now();
+        const channel = useLineup.getState().channels.find((item) => item.id === target.id);
+        if (channel?.xtream) void useLibrary.getState().loadGuide(channel);
+      }
       const programme = guide.find((item) => item.startTimestamp !== undefined && item.stopTimestamp !== undefined && item.startTimestamp <= now && item.stopTimestamp > now);
       send({
         ...bridgeSnapshot(playback, visible),
@@ -164,7 +171,7 @@ export function useHomeAssistantBridge(playback: PlaybackController, select: (se
     async function handleCommand(message: Record<string, unknown>, ws: WebSocket) {
       const id = message.id;
       const respond = (ok: boolean, data?: unknown) => {
-        if (socket === ws && authenticated && !document.hidden) send({ type: "result", id, ok, data });
+        if (active && socket === ws && authenticated && !document.hidden) send({ type: "result", id, ok, data });
       };
       if (commandBusy) { respond(false); return; }
       const command = message.command;
@@ -173,6 +180,7 @@ export function useHomeAssistantBridge(playback: PlaybackController, select: (se
         const abort = new AbortController();
         commandAbort = abort;
         const owner = catalogue;
+        const stamp = latest.current.contextStamp;
         const timer = window.setTimeout(() => abort.abort(), 35000);
         try {
           if (command === "browse" || command === "search") {
@@ -181,7 +189,8 @@ export function useHomeAssistantBridge(playback: PlaybackController, select: (se
             if (!abort.signal.aborted) respond(rows !== null, rows ?? undefined);
           } else if (typeof message.item === "string" && latest.current.canNavigate) {
             const selection = await owner.select(message.item);
-            if (!abort.signal.aborted && socket === ws && !document.hidden && latest.current.canNavigate) respond(!!selection && latest.current.select(selection));
+            if (active && !abort.signal.aborted && socket === ws && !document.hidden && latest.current.canNavigate && stamp === latest.current.contextStamp) respond(!!selection && latest.current.select(selection));
+            else respond(false);
           } else respond(false);
         } catch { respond(false); }
         finally {
@@ -192,9 +201,10 @@ export function useHomeAssistantBridge(playback: PlaybackController, select: (se
         const current = latest.current;
         let ok = false;
         if ((command === "next" || command === "previous") && current.canNavigate && current.playback.snapshot.target) {
-          const live = current.playback.snapshot.target.mode === "live";
-          sendKey(command === "next" ? (live ? KEY.CH_UP : KEY.NEXT) : (live ? KEY.CH_DOWN : KEY.PREV));
+          sendKey(command === "next" ? KEY.NEXT : KEY.PREV);
           ok = true;
+        } else if (command === "stop" && current.playback.snapshot.target) {
+          if (current.canNavigate) { sendKey(KEY.STOP); ok = true; }
         } else ok = bridgeCommand(current.playback, message);
         respond(ok);
         publish();

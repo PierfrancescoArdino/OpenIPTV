@@ -1112,7 +1112,7 @@ function Application({
   );
   const surface: SurfaceId = activeSurface(surfaceStack);
   const bridgeCanNavigate = configured && !loading && !playlistRecovery && !playlistHandoff &&
-    !appNavigationFocused && ["picture", "panel", "vod", "playback-deck"].includes(surface);
+    !appNavigationFocused && pageTransitionPhase === "idle" && vodPhase !== "resolving" && ["picture", "panel", "vod", "playback-deck"].includes(surface);
   const bridgeSelect = (selection: BridgeSelection): boolean => {
     if (!bridgeCanNavigate) return false;
     if (selection.kind === "channel") {
@@ -1133,7 +1133,7 @@ function Application({
     void playVod(selection.request);
     return true;
   };
-  useHomeAssistantBridge(playback, bridgeSelect, bridgeCanNavigate);
+  useHomeAssistantBridge(playback, bridgeSelect, bridgeCanNavigate, JSON.stringify([activePlaylist?.id, activePlaylist?.sourceVersion, appMode, surface, playback.snapshot.target?.id]));
   const handleAppNavigationKey = useCallback(
     (code: number, event: KeyboardEvent): boolean => {
       if (!appNavigationFocused) return false;

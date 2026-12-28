@@ -61,7 +61,9 @@ class OpenIPTVPlayer(MediaPlayerEntity):
             if state.get("can_navigate"):
                 features |= MediaPlayerEntityFeature.PLAY_MEDIA
         if state.get("kind"):
-            features |= MediaPlayerEntityFeature.PLAY | MediaPlayerEntityFeature.PAUSE | MediaPlayerEntityFeature.STOP
+            features |= MediaPlayerEntityFeature.PLAY | MediaPlayerEntityFeature.PAUSE
+            if not state.get("catalogue") or state.get("can_navigate"):
+                features |= MediaPlayerEntityFeature.STOP
             if state.get("seekable"):
                 features |= MediaPlayerEntityFeature.SEEK
             if state.get("can_navigate") and state.get("catalogue"):

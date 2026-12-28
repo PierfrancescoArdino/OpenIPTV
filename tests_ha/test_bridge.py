@@ -14,6 +14,7 @@ def test_parse_state():
                          "url": "not for export"})
     assert state["position"] == 45
     assert state["episode"] == 2
+    assert state["catalogue"] is False
     assert "url" not in state
     assert parse_state({"phase": [], "visible": True}) is None
     assert parse_state({"phase": "playing", "visible": "yes"}) is None
@@ -39,6 +40,7 @@ async def test_auth_state_command_and_disconnect(unused_tcp_port):
                                     "title": "Example", "kind": "movie"})
                 await asyncio.wait_for(ready.wait(), 2)
                 assert bridge.available and bridge.state["title"] == "Example"
+                assert bridge.image is None
                 pending = asyncio.create_task(bridge.command("pause"))
                 command = await ws.receive_json()
                 assert command["command"] == "pause"
