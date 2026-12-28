@@ -35,6 +35,7 @@ import { useLocale } from "./hooks/useLocale";
 import { useLongPress } from "./hooks/useLongPress";
 import { usePageTransition } from "./hooks/usePageTransition";
 import { usePlaybackController } from "./hooks/usePlaybackController";
+import { useHomeAssistantBridge } from "./hooks/useHomeAssistantBridge";
 import { pointerInputActive, usePointerAwake } from "./hooks/usePointerAwake";
 import { KEY, registerRemoteKeys, sendKey, useRemote } from "./hooks/useRemote";
 import { type RemoteAccessControl, useRemoteAccess } from "./hooks/useRemoteAccess";
@@ -416,6 +417,7 @@ function Application({
     onStopped: playbackStopped,
     rememberLast: rememberLive,
   });
+  useHomeAssistantBridge(playback);
   const playbackOwner = useRef(activePlaylist?.id ?? "");
   const resumeInitialLive = useRef(true);
   const shortcutPause = useRef<{
