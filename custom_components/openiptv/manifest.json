@@ -1,7 +1,7 @@
 {
   "domain": "openiptv",
   "name": "OpenIPTV",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "config_flow": true,
   "documentation": "https://github.com/PierfrancescoArdino/OpenIPTV/tree/home-assistant-bridge",
   "issue_tracker": "https://github.com/PierfrancescoArdino/OpenIPTV/issues",

@@ -19,5 +19,17 @@
     "abort": {
       "already_configured": "Questo televisore è già configurato."
     }
+  },
+  "entity": {
+    "button": {
+      "refresh_catalogue": {
+        "name": "Aggiorna playlist"
+      }
+    },
+    "number": {
+      "refresh_interval": {
+        "name": "Intervallo aggiornamento playlist (0 = disattivato)"
+      }
+    }
   }
 }

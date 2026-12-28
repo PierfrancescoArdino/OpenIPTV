@@ -3,6 +3,7 @@ from homeassistant.const import CONF_HOST, CONF_PORT
 from homeassistant.exceptions import ConfigEntryNotReady
 
 from .bridge import Bridge
+from .artwork import ArtworkCache
 from .const import PLATFORMS
 
 
@@ -13,6 +14,11 @@ async def async_setup_entry(hass, entry):
         await bridge.start()
     except OSError as err:
         raise ConfigEntryNotReady(f"Cannot bind OpenIPTV LAN listener: {err}") from err
+    bridge.artwork = ArtworkCache(hass, entry.entry_id, bridge)
+    try:
+        await bridge.artwork.load()
+    except (OSError, ValueError):
+        pass
     entry.runtime_data = bridge
     try:
         await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)

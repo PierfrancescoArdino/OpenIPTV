@@ -28,6 +28,12 @@ describe("Home Assistant bridge", () => {
     expect(JSON.stringify(state)).not.toContain("http://secret");
     expect(bridgeSnapshot(player(), false)).toMatchObject({ title: null, phase: "idle", position: null });
   });
+  it("treats stop on an already idle player as success", () => {
+    const p = player();
+    p.snapshot.target = null;
+    expect(bridgeCommand(p, { command: "stop" })).toBe(true);
+    expect(p.stop).not.toHaveBeenCalled();
+  });
   it("validates commands and seek bounds", () => {
     const p = player();
     expect(bridgeCommand(p, { command: "pause" })).toBe(true);

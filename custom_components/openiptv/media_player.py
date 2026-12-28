@@ -119,6 +119,8 @@ class OpenIPTVPlayer(MediaPlayerEntity):
         await self.bridge.command("pause")
 
     async def async_media_stop(self):
+        if self.bridge.available and not self.bridge.state.get("kind"):
+            return
         await self.bridge.command("stop")
 
     async def async_media_seek(self, position):
@@ -141,7 +143,8 @@ class OpenIPTVPlayer(MediaPlayerEntity):
     def extra_state_attributes(self):
         state = self.bridge.state
         return {key: state[key] for key in (
-            "group", "programme", "programme_start", "programme_end", "title"
+            "group", "programme", "programme_start", "programme_end", "title",
+            "last_refresh", "refreshing", "can_refresh", "refresh_supported"
         ) if state.get(key) is not None}
 
     async def async_media_next_track(self):
@@ -150,8 +153,7 @@ class OpenIPTVPlayer(MediaPlayerEntity):
     async def async_media_previous_track(self):
         await self.bridge.command("previous")
 
-    @staticmethod
-    def _catalogue_rows(data):
+    def _catalogue_rows(self, data):
         if not isinstance(data, list):
             raise HomeAssistantError("Invalid OpenIPTV catalogue response")
         types = {
@@ -172,6 +174,8 @@ class OpenIPTVPlayer(MediaPlayerEntity):
             rows.append(BrowseMedia(
                 media_class=media_class, media_content_id=identifier, media_content_type=media_type,
                 title=title[:250], can_play=can_play, can_expand=can_expand,
+                thumbnail=self.get_browse_image_url(media_type, identifier, item["image"])
+                if self.bridge.artwork.valid_key(item.get("image")) else None,
             ))
         return rows
 
@@ -195,3 +199,10 @@ class OpenIPTVPlayer(MediaPlayerEntity):
                 or not isinstance(media_id, str) or not media_id.isascii() or not media_id.isdigit() or len(media_id) > 20):
             raise HomeAssistantError("Select content from the OpenIPTV media browser")
         await self.bridge.command("open", item=media_id)
+
+    async def async_get_browse_image(self, media_content_type, media_content_id, media_image_id=None):
+        if (not isinstance(media_content_id, str) or not media_content_id.isascii()
+                or not media_content_id.isdigit() or len(media_content_id) > 20):
+            return None, None
+        image = await self.bridge.artwork.get(media_content_id, media_image_id)
+        return (image, "image/jpeg") if image else (None, None)

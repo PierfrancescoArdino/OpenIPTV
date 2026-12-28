@@ -19,5 +19,17 @@
     "abort": {
       "already_configured": "This TV is already configured."
     }
+  },
+  "entity": {
+    "button": {
+      "refresh_catalogue": {
+        "name": "Refresh playlist"
+      }
+    },
+    "number": {
+      "refresh_interval": {
+        "name": "Playlist refresh interval (0 = disabled)"
+      }
+    }
   }
 }

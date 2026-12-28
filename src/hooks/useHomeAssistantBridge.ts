@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import type { PlaybackController } from "./usePlaybackController";
 import { readJSON, remove, write } from "../services/store";
-import { artworkOf, loadArtwork } from "../services/artwork";
+import { bridgeArtwork } from "../services/haBridgeArtwork";
+import { useChannels } from "../stores/channels";
+import { useSettings } from "../stores/settings";
 import { useLibrary } from "../stores/library";
 import { useLineup } from "../stores/lineup";
 import { BridgeCatalogue, type BridgeSelection } from "../services/haBridgeCatalogue";
@@ -55,8 +57,9 @@ export function bridgeSnapshot(playback: PlaybackController, visible: boolean) {
 }
 
 export function bridgeCommand(playback: PlaybackController, value: unknown): boolean {
-  if (!value || typeof value !== "object" || !playback.snapshot.target) return false;
+  if (!value || typeof value !== "object") return false;
   const { command, seconds } = value as { command?: unknown; seconds?: unknown };
+  if (!playback.snapshot.target) return command === "stop";
   switch (command) {
     case "play": return playback.setPlaying(true);
     case "pause": return playback.setPlaying(false);
@@ -98,9 +101,15 @@ export function useHomeAssistantBridge(playback: PlaybackController, select: (se
     let mediaIdentity = "";
     let mediaRevision = 0;
     let artworkAttempt = 0;
+    let nextArtworkAttempt = 0;
+    let artworkBusy = false;
+    let refreshing = false;
+    let refreshOwner = "";
+    let lastRefresh: number | null = null;
     let pendingArtwork = false;
     let commandBusy = false;
     let lastGuideCheck = 0;
+    let guideChannel = "";
     let commandAbort: AbortController | null = null;
 
     function send(message: object) {
@@ -119,12 +128,20 @@ export function useHomeAssistantBridge(playback: PlaybackController, select: (se
         mediaIdentity = identity;
         mediaRevision += 1;
         artworkAttempt = 0;
+        nextArtworkAttempt = 0;
         pendingArtwork = false;
+      }
+      const playlist = useSettings.getState().activePlaylist();
+      const owner = playlist ? `${playlist.id}:${playlist.sourceVersion}` : "";
+      if (owner !== refreshOwner) {
+        refreshOwner = owner;
+        lastRefresh = owner ? readJSON<number | null>("openiptv:ha-refresh:" + owner, null) : null;
       }
       const now = Math.floor(Date.now() / 1000);
       const guide = target?.kind === "live" ? useLibrary.getState().guideFor(target.id).items : [];
-      if (target?.kind === "live" && latest.current.canNavigate && Date.now() - lastGuideCheck > 300000) {
+      if (target?.kind === "live" && latest.current.canNavigate && (guideChannel !== target.id || Date.now() - lastGuideCheck > 300000)) {
         lastGuideCheck = Date.now();
+        guideChannel = target.id;
         const channel = useLineup.getState().channels.find((item) => item.id === target.id);
         if (channel?.xtream) void useLibrary.getState().loadGuide(channel);
       }
@@ -137,33 +154,27 @@ export function useHomeAssistantBridge(playback: PlaybackController, select: (se
         programme_start: programme?.startTimestamp ?? null,
         programme_end: programme?.stopTimestamp ?? null,
         catalogue: true,
+        catalogue_images: true,
+        refresh_supported: true,
+        refreshing,
+        last_refresh: lastRefresh,
+        can_refresh: !!playlist && !target && latest.current.canNavigate && !refreshing && !useChannels.getState().loading,
         can_navigate: latest.current.canNavigate,
       });
-      if (!target?.logo || pendingArtwork || artworkAttempt === mediaRevision) return;
+      if (!target?.logo || pendingArtwork || artworkAttempt >= 3 || Date.now() < nextArtworkAttempt) return;
       const ws = socket;
       const key = mediaRevision;
       pendingArtwork = true;
-      artworkAttempt = key;
-      const request = { url: target.logo, kind: target.kind === "live" ? "logo" as const : "poster" as const, width: 240, height: 240, fit: "contain" as const };
+      artworkAttempt += 1;
+      nextArtworkAttempt = Date.now() + 30000;
       void (async () => {
         try {
-          const image = artworkOf(request) ?? await loadArtwork({ ...request, eager: false });
-          if (!image || socket !== ws || mediaRevision !== key || !authenticated || document.hidden) return;
-          const bitmap = image.bitmap;
-          if (!bitmap.width || !bitmap.height) return;
-          const ratio = Math.min(1, 240 / Math.max(bitmap.width, bitmap.height));
-          const canvas = document.createElement("canvas");
-          canvas.width = Math.max(1, Math.round(bitmap.width * ratio));
-          canvas.height = Math.max(1, Math.round(bitmap.height * ratio));
-          const context = canvas.getContext("2d");
-          if (!context) return;
-          context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-          const data = canvas.toDataURL("image/jpeg", 0.7);
-          const prefix = "data:image/jpeg;base64,";
-          if (data.startsWith(prefix) && data.length < 60000) send({ type: "artwork", media_key: String(key), data: data.slice(prefix.length) });
-          canvas.width = 0;
-          canvas.height = 0;
-        } catch { /* Artwork is optional. Playback always wins. */ }
+          const data = await bridgeArtwork(target.logo, target.kind === "live" ? "logo" : "poster");
+          if (data && active && socket === ws && mediaRevision === key && authenticated && !document.hidden) {
+            send({ type: "artwork", media_key: String(key), data });
+            artworkAttempt = 3;
+          }
+        } catch { /* Optional artwork; retry later. */ }
         finally { if (mediaRevision === key) pendingArtwork = false; }
       })();
     }
@@ -173,8 +184,50 @@ export function useHomeAssistantBridge(playback: PlaybackController, select: (se
       const respond = (ok: boolean, data?: unknown) => {
         if (active && socket === ws && authenticated && !document.hidden) send({ type: "result", id, ok, data });
       };
-      if (commandBusy) { respond(false); return; }
       const command = message.command;
+      // Transport controls must not wait behind provider/catalogue requests.
+      if (command === "stop") {
+        commandAbort?.abort();
+        const current = latest.current;
+        if (!current.playback.snapshot.target) { respond(true); return; }
+        if (current.canNavigate) sendKey(KEY.STOP);
+        else current.playback.stop();
+        respond(true);
+        publish();
+        return;
+      }
+      if (command === "image") {
+        const item = typeof message.item === "string" ? catalogue.image(message.item) : undefined;
+        if (!item || item.key !== message.image || artworkBusy) { respond(false); return; }
+        artworkBusy = true;
+        try {
+          const data = await bridgeArtwork(item.url, item.kind);
+          respond(!!data, data ?? undefined);
+        } catch { respond(false); }
+        finally { artworkBusy = false; }
+        return;
+      }
+      if (command === "refresh") {
+        const playlist = useSettings.getState().activePlaylist();
+        if (!playlist || refreshing || commandBusy || !latest.current.canNavigate || latest.current.playback.snapshot.target || useChannels.getState().loading) { respond(false); return; }
+        refreshing = true;
+        publish();
+        const owner = `${playlist.id}:${playlist.sourceVersion}`;
+        try {
+          const result = await useChannels.getState().load(true);
+          const current = useSettings.getState().activePlaylist();
+          const ok = !result.error && !result.cancelled && !!current && owner === `${current.id}:${current.sourceVersion}`;
+          if (ok) {
+            lastRefresh = Math.floor(Date.now() / 1000);
+            write("openiptv:ha-refresh:" + owner, JSON.stringify(lastRefresh));
+            catalogue.reset();
+          }
+          respond(ok);
+        } catch { respond(false); }
+        finally { refreshing = false; publish(); }
+        return;
+      }
+      if ((command === "browse" || command === "search" || command === "open") && (commandBusy || refreshing)) { respond(false); return; }
       if (command === "browse" || command === "search" || command === "open") {
         commandBusy = true;
         const abort = new AbortController();
@@ -203,8 +256,6 @@ export function useHomeAssistantBridge(playback: PlaybackController, select: (se
         if ((command === "next" || command === "previous") && current.canNavigate && current.playback.snapshot.target) {
           sendKey(command === "next" ? KEY.NEXT : KEY.PREV);
           ok = true;
-        } else if (command === "stop" && current.playback.snapshot.target) {
-          if (current.canNavigate) { sendKey(KEY.STOP); ok = true; }
         } else ok = bridgeCommand(current.playback, message);
         respond(ok);
         publish();
@@ -229,6 +280,7 @@ export function useHomeAssistantBridge(playback: PlaybackController, select: (se
         catalogue = new BridgeCatalogue();
         mediaIdentity = "";
         artworkAttempt = 0;
+        nextArtworkAttempt = 0;
         ws.onopen = () => {
           if (socket !== ws) return;
           send({ type: "hello", protocol: 1, token: config.token });

@@ -26,10 +26,10 @@ def parse_state(message):
         state[key] = value[:512] if isinstance(value, str) else None
     kind = message.get("kind")
     state["kind"] = kind if isinstance(kind, str) and kind in KINDS else None
-    for key in ("season", "episode", "position", "duration", "programme_start", "programme_end"):
+    for key in ("season", "episode", "position", "duration", "programme_start", "programme_end", "last_refresh"):
         value = message.get(key)
         state[key] = value if type(value) in (int, float) and 0 <= value <= 1e12 and math.isfinite(value) else None
-    for key in ("paused", "seekable", "catalogue", "can_navigate"):
+    for key in ("paused", "seekable", "catalogue", "can_navigate", "catalogue_images", "refresh_supported", "refreshing", "can_refresh"):
         state[key] = message.get(key) is True
     return state
 
@@ -174,7 +174,7 @@ class Bridge:
         self._pending[identifier] = future
         try:
             await ws.send_json({"type": "command", "id": identifier, "command": command, **fields})
-            timeout = 40 if command in ("browse", "search", "open") else 5
+            timeout = 90 if command == "refresh" else 40 if command in ("browse", "search", "open", "image") else 5
             ok, data = await asyncio.wait_for(future, timeout=timeout)
             if not ok:
                 raise HomeAssistantError("OpenIPTV did not accept the command (content unavailable or player busy)")
