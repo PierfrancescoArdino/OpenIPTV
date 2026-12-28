@@ -1,6 +1,12 @@
 import type { Message } from "./types";
 
 export default {
+  "ha.configured": "Configured",
+  "ha.configure": "Configure",
+  "ha.hint": "Use a trusted local network. Enter the WebSocket address and the same random token as Home Assistant.",
+  "ha.endpoint": "WebSocket address",
+  "ha.token": "Bridge token (at least 32 characters)",
+  "ha.disable": "Disable Home Assistant",
   "common.search": "Search",
   "common.guide": "Guide",
   "common.settings": "Settings",

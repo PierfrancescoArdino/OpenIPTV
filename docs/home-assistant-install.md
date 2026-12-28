@@ -1,0 +1,7 @@
+# Experimental Home Assistant integration 0.2.0
+
+Copy custom_components/openiptv into the HA config directory under custom_components, restart HA and add OpenIPTV in Settings > Devices & services. Enter the HA LAN IPv4, TV IPv4, port 8766, and the same random token used for the TV test. On the TV open Settings > Remote access > Home Assistant and enter ws://HA_LAN_IP:8766/ and the token. No PC server is required. Plain WS is for a trusted private network only; do not forward this port. The listener binds to the specified local IP and restricts peers to the configured TV IP. DHCP reservations are recommended. The entity becomes unavailable when the app is hidden or disconnected. Remove the integration to stop its listener.
+
+The original 0.1 client is supported for basic state and commands. The updated client adds optional JPEG thumbnail bytes (no provider URLs), EPG from the loaded guide, separate episode title, browsable paged catalogue and search. Browse IDs are session-local and must be obtained from the media browser after reconnecting. The remote player rejects catalogue selections while dialogs, navigation transitions or other input owners are active. VOD requests rely on the provider being reachable and use the application's existing playback path. No new stream fetching or provider credentials in Home Assistant.
+
+The integration is experimental. Compile and test the updated Tizen app and test the HA receiver on the real device before release. HACS metadata is present but this branch is not a standalone released HACS repository.

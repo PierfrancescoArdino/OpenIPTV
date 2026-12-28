@@ -1,0 +1,13 @@
+{
+  "domain": "openiptv",
+  "name": "OpenIPTV",
+  "version": "0.3.0",
+  "config_flow": true,
+  "documentation": "https://github.com/PierfrancescoArdino/OpenIPTV/tree/home-assistant-bridge",
+  "issue_tracker": "https://github.com/PierfrancescoArdino/OpenIPTV/issues",
+  "codeowners": [
+    "@PierfrancescoArdino"
+  ],
+  "iot_class": "local_push",
+  "requirements": []
+}

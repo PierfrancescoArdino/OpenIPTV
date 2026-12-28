@@ -35,6 +35,8 @@ import { useLocale } from "./hooks/useLocale";
 import { useLongPress } from "./hooks/useLongPress";
 import { usePageTransition } from "./hooks/usePageTransition";
 import { usePlaybackController } from "./hooks/usePlaybackController";
+import { useHomeAssistantBridge } from "./hooks/useHomeAssistantBridge";
+import type { BridgeSelection } from "./services/haBridgeCatalogue";
 import { pointerInputActive, usePointerAwake } from "./hooks/usePointerAwake";
 import { KEY, registerRemoteKeys, sendKey, useRemote } from "./hooks/useRemote";
 import { type RemoteAccessControl, useRemoteAccess } from "./hooks/useRemoteAccess";
@@ -1109,6 +1111,29 @@ function Application({
     ],
   );
   const surface: SurfaceId = activeSurface(surfaceStack);
+  const bridgeCanNavigate = configured && !loading && !playlistRecovery && !playlistHandoff &&
+    !appNavigationFocused && pageTransitionPhase === "idle" && vodPhase !== "resolving" && ["picture", "panel", "vod", "playback-deck"].includes(surface);
+  const bridgeSelect = (selection: BridgeSelection): boolean => {
+    if (!bridgeCanNavigate) return false;
+    if (selection.kind === "channel") {
+      if (!enabledModes.includes("live")) return false;
+      if (appMode !== "live") changeMode("live");
+      setPendingLivePlaylistId(null);
+      resumeInitialLive.current = false;
+      setLiveSurface("picture");
+      setDeckOpen(false);
+      setPlaybackDrawer(null);
+      setGuideChannelId("");
+      playback.start(selection.channel);
+      return true;
+    }
+    const mode = selection.request.kind === "movie" ? "movie" : "series";
+    if (!enabledModes.includes(mode)) return false;
+    if (appMode !== mode) changeMode(mode);
+    void playVod(selection.request);
+    return true;
+  };
+  useHomeAssistantBridge(playback, bridgeSelect, bridgeCanNavigate, JSON.stringify([activePlaylist?.id, activePlaylist?.sourceVersion, appMode, surface, playback.snapshot.target?.id]));
   const handleAppNavigationKey = useCallback(
     (code: number, event: KeyboardEvent): boolean => {
       if (!appNavigationFocused) return false;

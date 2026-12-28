@@ -1,0 +1,7 @@
+# Experimental 0.3.0
+
+The TV owns provider access. Browse/search returns opaque handles and optional stable thumbnail cache keys. HA asks for one JPEG at a time; the cache holds at most 128 images for seven days, persisted privately in HA storage. No provider URLs, credentials or stream addresses are sent. Current playback artwork retries up to three times. Programme-specific EPG images are not available in the existing XtreamProgramme model; live TV uses channel logos.
+
+Manual refresh uses the native active playlist refresh path only when idle and no navigation transition is active. The refresh button is unavailable during playback. Set the refresh interval number to 0 to disable or 1–48 hours to enable; HA checks every five minutes and only refreshes when the connected app reports it is safe. Last refresh is the last successful refresh initiated by this bridge, not every internal provider fetch. Existing 0.2 TV clients remain compatible with basic control and browse.
+
+Series are grouped into seasons; favourites and continue-watching categories are exposed where supplied by the existing library. Catalogue handles expire after refresh or reconnection. Stop is idempotent and can cancel a pending catalogue selection. Test on hardware before publishing a release.
